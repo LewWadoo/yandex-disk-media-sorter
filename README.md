@@ -32,7 +32,16 @@ Install the Python dependencies used by `quizy-extractor` as described in its
 README before using the integrated workflow.
 
 The sorter uses the `quizy_categories` list in `config.yaml` to classify
-screenshots. Keep it aligned with the extractor's `known_categories`.
+screenshots. Quizy result screens are also recognized when the category has
+scrolled off-screen, using the paired “Неверно” and “Другой вопрос за 200”
+labels. Keep the configured categories aligned with the extractor's
+`known_categories`.
+
+The intake recognizes Samsung Galaxy Tab A7 Lite screenshots from their
+`SM-T220`, `SM-T225`, or `SM-T227` metadata and native 800×1340 screen size.
+Device metadata alone does not classify camera photos as screenshots. The
+`5 букв` detector also checks for the game's five adjacent yellow logo tiles,
+so older screen layouts that lack readable OCR text can still be sorted.
 
 ## Integrated Yandex intake
 

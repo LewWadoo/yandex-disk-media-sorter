@@ -2,7 +2,7 @@
 import os
 import sys
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "src"))
@@ -37,6 +37,46 @@ def test_five_letters_verifier_returns_distinctive_ocr_evidence():
         Image.new("RGB", (1080, 2400)),
         ocr_text="Сколько букв в слове?",
     ) is None
+
+
+def _five_tile_logo(tile_count):
+    image = Image.new("RGB", (800, 1340), "black")
+    draw = ImageDraw.Draw(image)
+    for index in range(tile_count):
+        left = 20 + index * 36
+        draw.rectangle((left, 120, left + 32, 152), fill=(255, 220, 40))
+    return image
+
+
+def test_five_adjacent_yellow_logo_tiles_identify_five_letters():
+    image = _five_tile_logo(5)
+
+    assert verify_five_letters(image) == "five-tile game logo"
+    assert classify_screenshot(image) == "5 букв"
+
+
+def test_four_tile_logo_near_match_is_not_five_letters():
+    assert classify_screenshot(_five_tile_logo(4)) == "other"
+
+
+def test_five_tile_logo_in_older_screen_layout_is_recognized():
+    image = Image.new("RGB", (720, 1280), "black")
+    draw = ImageDraw.Draw(image)
+    for index in range(5):
+        left = 30 + index * 55
+        draw.rectangle((left, 160, left + 50, 210), fill=(255, 220, 40))
+
+    assert classify_screenshot(image) == "5 букв"
+
+
+def test_rotated_portrait_screenshot_is_classified_after_exif_transpose():
+    image = Image.new("RGB", (1340, 800))
+    exif = Image.Exif()
+    exif[274] = 6
+    image.info["exif"] = exif.tobytes()
+
+    assert classify_screenshot(
+        image, ocr_text="Угадай слово из 5 букв") == "5 букв"
 
 
 def test_landscape_image_does_not_pass_five_letters_verification():
@@ -143,3 +183,17 @@ def test_portrait_quiz_at_different_aspect_ratio_is_not_misfiled():
         Image.new("RGB", (1080, 2340)),
         ocr_text="Кинематограф Какой фильм заканчивается сценой?",
     ) == "quizy"
+
+
+def test_quizy_result_without_category_is_recognized():
+    assert classify_screenshot(
+        Image.new("RGB", (576, 1280)),
+        ocr_text="Неверно Другой вопрос за 200",
+    ) == "quizy"
+
+
+def test_generic_wrong_answer_text_without_result_signature_is_other():
+    assert classify_screenshot(
+        Image.new("RGB", (576, 1280)),
+        ocr_text="Неверно",
+    ) == "other"

@@ -61,10 +61,73 @@ def _ocr_text(image):
     return pytesseract.image_to_string(image, lang="rus+eng", config="--psm 6")
 
 
+def _has_five_letters_header(image):
+    """Detect the game's five adjacent yellow logo tiles near the screen top."""
+    image = ImageOps.exif_transpose(image).convert("RGB")
+    width, height = image.size
+    if width >= height:
+        return False
+
+    pixels = image.load()
+    header_width = int(width * 0.6)
+    header_height = int(height * 0.18)
+    minimum_tile_width = max(6, round(width * 0.015))
+    maximum_tile_width = round(width * 0.1)
+    maximum_gap = max(3, round(width * 0.035))
+    minimum_group_width = round(width * 0.12)
+    maximum_group_width = round(width * 0.45)
+    required_rows = max(5, round(height * 0.004))
+    matching_rows = 0
+
+    for y in range(header_height):
+        runs = []
+        run_start = None
+        for x in range(header_width):
+            red, green, blue = pixels[x, y]
+            yellow = (
+                red >= 190 and green >= 120 and blue <= 110
+                and red - blue >= 70 and green - blue >= 50)
+            if yellow and run_start is None:
+                run_start = x
+            elif not yellow and run_start is not None:
+                run_width = x - run_start
+                if minimum_tile_width <= run_width <= maximum_tile_width:
+                    runs.append((run_start, x - 1))
+                run_start = None
+        if run_start is not None:
+            run_width = header_width - run_start
+            if minimum_tile_width <= run_width <= maximum_tile_width:
+                runs.append((run_start, header_width - 1))
+
+        has_five_tiles = False
+        for start in range(max(0, len(runs) - 4)):
+            group = runs[start:start + 5]
+            group_width = group[-1][1] - group[0][0] + 1
+            gaps = [
+                right[0] - left[1] - 1
+                for left, right in zip(group, group[1:])
+            ]
+            if (group[0][0] <= width * 0.2
+                    and group[-1][1] <= width * 0.6
+                    and minimum_group_width <= group_width <= maximum_group_width
+                    and all(gap <= maximum_gap for gap in gaps)):
+                has_five_tiles = True
+                break
+
+        matching_rows = matching_rows + 1 if has_five_tiles else 0
+        if matching_rows >= required_rows:
+            return True
+    return False
+
+
 def verify_five_letters(image, ocr_text=None):
     """Return the distinctive OCR phrase that proves a five-letter screenshot."""
-    if image is not None and image.width >= image.height:
-        return None
+    if image is not None:
+        image = ImageOps.exif_transpose(image)
+        if image.width >= image.height:
+            return None
+    if image is not None and _has_five_letters_header(image):
+        return "five-tile game logo"
     text = _ocr_text(image) if ocr_text is None else ocr_text
     for pattern in FIVE_LETTERS_PATTERNS:
         match = pattern.search(text)
@@ -75,16 +138,21 @@ def verify_five_letters(image, ocr_text=None):
 
 def classify_screenshot(image, ocr_text=None):
     """Return a destination name using recognizable app text; unknowns stay other."""
-    if image is not None and image.width >= image.height:
-        return "other"
+    if image is not None:
+        image = ImageOps.exif_transpose(image)
+        if image.width >= image.height:
+            return "other"
 
-    text = _ocr_text(image) if ocr_text is None else ocr_text
-    if verify_five_letters(image, text):
+    if verify_five_letters(image, ocr_text):
         return "5 букв"
 
+    text = _ocr_text(image) if ocr_text is None else ocr_text
     normalized_text = f" {_normalized_text(text)} "
     if any(f" {_normalized_text(category)} " in normalized_text
            for category in KNOWN_CATEGORIES):
+        return "quizy"
+    if (" неверно " in normalized_text
+            and re.search(r"\bдругой вопрос за 200\b", normalized_text)):
         return "quizy"
     return "other"
 

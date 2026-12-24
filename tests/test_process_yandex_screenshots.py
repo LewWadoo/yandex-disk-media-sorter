@@ -293,6 +293,61 @@ def test_fotocamera_import_routes_only_marked_screenshots_as_screenshots(
     ).is_file()
 
 
+def test_tab_a7_lite_screenshot_metadata_does_not_mark_camera_photos(
+        tmp_path, monkeypatch):
+    files = {}
+    for name, size in (
+            ("2026-11-15 00-00-00.JPG", (800, 1340)),
+            ("2026-11-15 00-00-01.JPG", (1600, 1200))):
+        path = tmp_path / name
+        image = Image.new("RGB", size, color="red")
+        exif = Image.Exif()
+        exif[305] = "Android UP1A.231005.007.T220XXSAEYE4"
+        image.save(path, exif=exif)
+        files[name] = path
+    deleted = []
+    monkeypatch.setattr(
+        processor.subprocess, "run", _fake_rclone(files, deleted))
+    monkeypatch.setattr(processor, "classify_screenshot", lambda _: "5 букв")
+
+    result = processor.process_screenshots(
+        "yandex:/Фотокамера", tmp_path / "Pictures" / "Screenshots",
+        org_file=tmp_path / "quizy.org", img_dir=tmp_path / "images",
+        ledger_file=tmp_path / "status.yaml")
+
+    assert result == 0
+    assert sorted(deleted) == [
+        "yandex:/Фотокамера/2026-11-15 00-00-00.JPG",
+        "yandex:/Фотокамера/2026-11-15 00-00-01.JPG",
+    ]
+    assert (
+        tmp_path / "Pictures/Screenshots/Samsung Galaxy Tab A7 Lite/5 букв/"
+        "2026-11-15 00-00-00.JPG").is_file()
+    assert (
+        tmp_path / "Pictures/inbox/2026/11/15/2026-11-15 00-00-01.JPG"
+    ).is_file()
+
+
+def test_tab_a7_lite_models_are_recognized():
+    for model in ("SM-T220", "SM-T225", "SM-T227"):
+        image = Image.new("RGB", (800, 1340))
+        exif = Image.Exif()
+        exif[272] = model
+        image.info["exif"] = exif.tobytes()
+        assert processor._screenshot_device(image) == "Samsung Galaxy Tab A7 Lite"
+
+
+def test_tab_camera_photo_dimensions_are_not_a_screenshot():
+    image = Image.new("RGB", (1600, 1200))
+    exif = Image.Exif()
+    exif[305] = "Android UP1A.231005.007.T220XXSAEYE4"
+    image.info["exif"] = exif.tobytes()
+
+    assert processor._is_screenshot(
+        image, "2026-11-15 00-00-00.JPG", device="Samsung Galaxy Tab A7 Lite"
+    ) is False
+
+
 def test_quizy_screenshots_use_one_directory_regardless_of_device(tmp_path):
     root = tmp_path / "Screenshots"
 

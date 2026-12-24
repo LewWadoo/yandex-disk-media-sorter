@@ -17,7 +17,7 @@ from datetime import date, datetime
 from pathlib import Path, PurePosixPath
 
 import pytesseract
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 DEFAULT_EXTRACTOR_SRC = (
     Path(__file__).resolve().parents[2] / "quizy-extractor" / "src")
@@ -27,7 +27,7 @@ if not EXTRACTOR_SRC.is_dir():
     raise FileNotFoundError(
         "Quizy extractor source directory not found; set "
         f"QUIZY_EXTRACTOR_SRC to its src directory: {EXTRACTOR_SRC}")
-sys.path.insert(0, str(EXTRACTOR_SRC))
+sys.path.append(str(EXTRACTOR_SRC))
 
 from extract_quiz import (
     DEFAULT_IMG_DIR,
@@ -175,12 +175,34 @@ def _source_is_screenshots(remote_dir):
 
 
 def _screenshot_device(image):
-    software = str(image.getexif().get(305, "")).casefold()
-    if "cubot_p60" in software:
+    exif = image.getexif()
+    metadata = " ".join(
+        str(exif.get(tag, "")) for tag in (271, 272, 305)).casefold()
+    if "cubot_p60" in metadata:
         return "Cubot P60"
-    if "screenshot" in software or "screen capture" in software:
-        return "unknown device"
+    if ("galaxy tab a7 lite" in metadata
+            or re.search(r"(?<![a-z0-9])(?:sm[-_ ]?)?t22[057](?!\d)", metadata)):
+        return "Samsung Galaxy Tab A7 Lite"
     return None
+
+
+def _is_screenshot(image, filename="", source_is_screenshots=False, device=None):
+    exif = image.getexif()
+    software = str(exif.get(305, "")).casefold()
+    if (source_is_screenshots
+            or "screenshot" in software
+            or "screen capture" in software
+            or any(marker in Path(filename).name.casefold()
+                   for marker in ("screenshot", "скриншот"))):
+        return True
+
+    native_screen_sizes = {
+        "Cubot P60": {(720, 1600), (1600, 720)},
+        "Samsung Galaxy Tab A7 Lite": {(800, 1340), (1340, 800)},
+    }
+    return (
+        device in native_screen_sizes
+        and ImageOps.exif_transpose(image).size in native_screen_sizes[device])
 
 
 def _capture_date(relative_path, image=None):
@@ -825,18 +847,10 @@ def process_screenshots(
             try:
                 with Image.open(incoming) as image:
                     device = _screenshot_device(image)
-                    software = str(image.getexif().get(305, "")).casefold()
-                    filename_suggests_screenshot = any(
-                        marker in relative.name.casefold()
-                        for marker in ("screenshot", "скриншот"))
-                    is_screenshot = (
-                        is_screenshots or device is not None
-                        or "screenshot" in software
-                        or "screen capture" in software
-                        or filename_suggests_screenshot)
+                    is_screenshot = _is_screenshot(
+                        image, relative.name, is_screenshots, device)
                     if is_screenshot:
-                        item["device"] = (
-                            "Cubot P60" if device == "Cubot P60" else None)
+                        item["device"] = device
                         screenshot_items.append(item)
                     else:
                         item["capture_date"] = _capture_date(relative, image)
