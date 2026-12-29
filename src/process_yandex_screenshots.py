@@ -271,17 +271,20 @@ def _indexed_destination(root, source, indexes):
 
 
 def _screenshot_category_root(screenshot_root, category, device=None):
+    """Return a shared category path, independent of the source device.
+
+    DEVICE is accepted for compatibility with callers from older versions.
+    """
     if category == "quizy":
         return screenshot_root / "quizy" / "unprocessed"
-    root = screenshot_root / device if device else screenshot_root
     if category == "5 букв":
-        return root / "5 букв"
-    return root / "other"
+        return screenshot_root / "5 букв"
+    return screenshot_root / "other"
 
 
 def _persist_classified_image(
         source, screenshot_root, category, indexes, device=None, dry_run=False):
-    target_root = _screenshot_category_root(screenshot_root, category, device)
+    target_root = _screenshot_category_root(screenshot_root, category)
 
     duplicate = _indexed_destination(target_root, source, indexes)
     if duplicate is not None:
@@ -517,45 +520,78 @@ def migrate_legacy_screenshots(
     return failures
 
 
-def consolidate_device_quizy(screenshot_root, dry_run=False):
-    """Move device-specific Quizy screenshots into the single Quizy tree."""
+def consolidate_device_screenshots(screenshot_root, dry_run=False):
+    """Move device-specific category folders into shared category trees."""
     screenshot_root = Path(screenshot_root)
-    source_root = screenshot_root / "Cubot P60" / "quizy"
-    if not source_root.is_dir():
+    if not screenshot_root.is_dir():
         return 0
 
     indexes = {}
     failures = 0
-    moved = 0
-    for source in sorted(source_root.rglob("*")):
-        if not source.is_file() or source.suffix.casefold() not in IMAGE_SUFFIXES:
-            continue
-        try:
-            target = _move_verified(
-                source, screenshot_root / "quizy",
-                source.relative_to(source_root), indexes,
-                dry_run=dry_run)
-            moved += 1
-            print(f"{'Would consolidate' if dry_run else 'Consolidated'} "
-                  f"Quizy screenshot: {source} -> {target}")
-        except OSError as error:
-            print(f"ERROR: could not consolidate {source}: {error}",
-                  file=sys.stderr)
-            failures += 1
+    counts = {}
+    categories = {
+        "5 букв": screenshot_root / "5 букв",
+        "other": screenshot_root / "other",
+        "quizy": screenshot_root / "quizy",
+    }
+    reserved_roots = {
+        "5 букв", "other", "quizy", "inbox", "undated", "unprocessed",
+        "Квизи",
+    }
 
-    if not dry_run:
-        directories = [
-            path for path in source_root.rglob("*") if path.is_dir()
-        ] + [source_root]
-        for directory in sorted(
-                directories, key=lambda path: len(path.parts), reverse=True):
+    for device_root in sorted(screenshot_root.iterdir()):
+        if (not device_root.is_dir()
+                or device_root.name in reserved_roots):
+            continue
+        for category, target_root in categories.items():
+            source_root = device_root / category
+            if not source_root.is_dir():
+                continue
+            for source in sorted(source_root.rglob("*")):
+                if (not source.is_file()
+                        or source.suffix.casefold() not in IMAGE_SUFFIXES):
+                    continue
+                try:
+                    relative = source.relative_to(source_root)
+                    target = _move_verified(
+                        source, target_root, relative, indexes,
+                        dry_run=dry_run)
+                    counts[category] = counts.get(category, 0) + 1
+                    print(
+                        f"{'Would consolidate' if dry_run else 'Consolidated'} "
+                        f"{category} screenshot: {source} -> {target}")
+                except OSError as error:
+                    print(f"ERROR: could not consolidate {source}: {error}",
+                          file=sys.stderr)
+                    failures += 1
+
+            if not dry_run:
+                directories = [
+                    path for path in source_root.rglob("*") if path.is_dir()
+                ] + [source_root]
+                for directory in sorted(
+                        directories,
+                        key=lambda path: len(path.parts),
+                        reverse=True):
+                    try:
+                        directory.rmdir()
+                    except OSError:
+                        pass
+        if not dry_run:
             try:
-                directory.rmdir()
+                device_root.rmdir()
             except OSError:
                 pass
-    if moved:
-        print(f"Consolidated {moved} device-specific Quizy screenshots.")
+
+    if counts:
+        print("Consolidated device-specific screenshots: " + ", ".join(
+            f"{category}={count}" for category, count in sorted(counts.items())))
     return failures
+
+
+def consolidate_device_quizy(screenshot_root, dry_run=False):
+    """Backward-compatible alias for device screenshot consolidation."""
+    return consolidate_device_screenshots(screenshot_root, dry_run=dry_run)
 
 
 def _sort_screenshot_inbox(screenshot_root, dry_run=False):
@@ -574,7 +610,6 @@ def _sort_screenshot_inbox(screenshot_root, dry_run=False):
                 device = _screenshot_device(image)
             target = _persist_classified_image(
                 source, screenshot_root, category, hash_indexes,
-                device=device,
                 dry_run=dry_run)
             persistent[source] = target
             print(f"{'Would sort' if dry_run else 'Sorted'} {source.name} -> "
@@ -804,7 +839,7 @@ def process_screenshots(
     org_images = _org_image_status(org_file)
     failures = migrate_legacy_screenshots(
         screenshot_root, pictures_root, ledger, org_images, dry_run=dry_run)
-    failures += consolidate_device_quizy(
+    failures += consolidate_device_screenshots(
         screenshot_root, dry_run=dry_run)
 
     if staging_dir:
@@ -850,7 +885,6 @@ def process_screenshots(
                     is_screenshot = _is_screenshot(
                         image, relative.name, is_screenshots, device)
                     if is_screenshot:
-                        item["device"] = device
                         screenshot_items.append(item)
                     else:
                         item["capture_date"] = _capture_date(relative, image)
@@ -876,7 +910,7 @@ def process_screenshots(
                 with Image.open(incoming) as image:
                     category = classify_screenshot(image)
                 target = _screenshot_category_root(
-                    screenshot_root, category, item.get("device")) / incoming.name
+                    screenshot_root, category) / incoming.name
                 if dry_run:
                     print(f"Would sort {item['path']} -> {target}")
                 else:

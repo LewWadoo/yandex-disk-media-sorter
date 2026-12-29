@@ -65,8 +65,10 @@ python3 src/process_yandex_screenshots.py \
 The command accepts only a specific directory below the configured remote, not
 the remote root. It skips exact local duplicates and repeated files within the
 remote folder. Screenshots are classified into `quizy/unprocessed`, `5 букв`,
-and `other` under `~/Pictures/Screenshots`. Processed Quizy screenshots are
-archived by the extractor. Camera photos go to
+and `other` under `~/Pictures/Screenshots`, without device-specific category folders. Existing
+device-specific `5 букв`, `quizy`, and `other` trees are consolidated into
+those shared categories the next time the integrated workflow runs. Processed
+Quizy screenshots are archived by the extractor. Camera photos go to
 `~/Pictures/inbox/YYYY/MM/DD`; videos go to `~/Videos/inbox/YYYY/MM/DD`.
 Media without a capture date goes under `undated`.
 

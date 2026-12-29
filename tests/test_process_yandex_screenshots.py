@@ -286,7 +286,7 @@ def test_fotocamera_import_routes_only_marked_screenshots_as_screenshots(
         "yandex:/Фотокамера/2026-11-15 00-00-01.JPG",
     ])
     assert (
-        tmp_path / "Pictures/Screenshots/Cubot P60/5 букв/"
+        tmp_path / "Pictures/Screenshots/5 букв/"
         "2026-11-15 00-00-00.PNG").is_file()
     assert (
         tmp_path / "Pictures/inbox/2026/11/15/2026-11-15 00-00-01.JPG"
@@ -321,7 +321,7 @@ def test_tab_a7_lite_screenshot_metadata_does_not_mark_camera_photos(
         "yandex:/Фотокамера/2026-11-15 00-00-01.JPG",
     ]
     assert (
-        tmp_path / "Pictures/Screenshots/Samsung Galaxy Tab A7 Lite/5 букв/"
+        tmp_path / "Pictures/Screenshots/5 букв/"
         "2026-11-15 00-00-00.JPG").is_file()
     assert (
         tmp_path / "Pictures/inbox/2026/11/15/2026-11-15 00-00-01.JPG"
@@ -348,11 +348,18 @@ def test_tab_camera_photo_dimensions_are_not_a_screenshot():
     ) is False
 
 
-def test_quizy_screenshots_use_one_directory_regardless_of_device(tmp_path):
+def test_screenshots_use_shared_category_directories_regardless_of_device(
+        tmp_path):
     root = tmp_path / "Screenshots"
 
-    assert processor._screenshot_category_root(
-        root, "quizy", "Cubot P60") == root / "quizy" / "unprocessed"
+    for category, expected in (
+            ("5 букв", root / "5 букв"),
+            ("other", root / "other"),
+            ("quizy", root / "quizy" / "unprocessed")):
+        assert processor._screenshot_category_root(
+            root, category, "Cubot P60") == expected
+        assert processor._screenshot_category_root(
+            root, category, "Samsung Galaxy Tab A7 Lite") == expected
 
 
 def test_cubot_quizy_import_and_archive_use_shared_quizy_tree(
@@ -501,6 +508,44 @@ def test_device_quizy_tree_is_consolidated_without_overwriting(tmp_path):
     assert (target / "different.png").read_bytes() == b"existing"
     assert (target / "different (2).png").read_bytes() == b"source"
     assert not (root / "Cubot P60" / "quizy").exists()
+
+
+def test_device_categories_are_consolidated_into_shared_trees(tmp_path):
+    root = tmp_path / "Screenshots"
+    cubot = root / "Cubot P60"
+    tablet = root / "Samsung Galaxy Tab A7 Lite"
+    shared = root / "5 букв"
+    (cubot / "5 букв").mkdir(parents=True)
+    (tablet / "5 букв").mkdir(parents=True)
+    shared.mkdir(parents=True)
+    (cubot / "5 букв" / "older.png").write_bytes(b"older")
+    (tablet / "5 букв" / "same.png").write_bytes(b"identical")
+    (shared / "same.png").write_bytes(b"identical")
+    (cubot / "5 букв" / "collision.png").write_bytes(b"source")
+    (shared / "collision.png").write_bytes(b"existing")
+
+    failures = processor.consolidate_device_screenshots(root)
+
+    assert failures == 0
+    assert (shared / "older.png").read_bytes() == b"older"
+    assert (shared / "same.png").read_bytes() == b"identical"
+    assert (shared / "collision.png").read_bytes() == b"existing"
+    assert (shared / "collision (2).png").read_bytes() == b"source"
+    assert not cubot.exists()
+    assert not tablet.exists()
+
+
+def test_device_category_consolidation_dry_run_preserves_sources(tmp_path):
+    root = tmp_path / "Screenshots"
+    source = root / "Cubot P60" / "other" / "screen.png"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"screenshot")
+
+    failures = processor.consolidate_device_screenshots(root, dry_run=True)
+
+    assert failures == 0
+    assert source.is_file()
+    assert not (root / "other" / "screen.png").exists()
 
 
 def test_videos_are_saved_by_capture_date_before_cloud_deletion(
